@@ -65,3 +65,193 @@ export async function inspectAllocationLocks(serviceId: number) {
     };
   });
 }
+
+
+export async function allocateLead(leadId: number) {
+  return prisma.$transaction(async (tx) => {
+    // 1. Find the lead.
+    const lead = await tx.lead.findUnique({
+      where: { id: leadId },
+    });
+
+    if (!lead) {
+      throw new Error(`Lead ${leadId} not found`);
+    }
+
+    const serviceId = lead.serviceId;
+    const rules = getAllocationRules(serviceId);
+
+    // 2. Lock the service's rotation state.
+    const states = await tx.$queryRaw<
+      { serviceId: number; rotationIndex: number }[]
+    >`
+      SELECT "serviceId", "rotationIndex"
+      FROM "AllocationState"
+      WHERE "serviceId" = ${serviceId}
+      FOR UPDATE
+    `;
+
+    if (states.length === 0) {
+      throw new Error(`Allocation state missing for service ${serviceId}`);
+    }
+
+    const rotationIndex = states[0].rotationIndex;
+
+    // 3. Lock all providers for this service in consistent order.
+    await tx.$queryRaw<{ id: number }[]>`
+      SELECT p."id"
+      FROM "Provider" p
+      INNER JOIN "ProviderService" ps
+        ON ps."providerId" = p."id"
+      WHERE ps."serviceId" = ${serviceId}
+      ORDER BY p."id"
+      FOR UPDATE OF p
+    `;
+
+    // 4. Read the latest provider information.
+    const providers = await tx.provider.findMany({
+      where: {
+        code: {
+          in: [
+            ...rules.mandatoryProviders,
+            ...rules.rotationProviders,
+          ],
+        },
+      },
+    });
+
+    const providerMap = new Map(
+      providers.map((provider) => [provider.code, provider])
+    );
+
+    const eligibleCodes = providers
+      .filter(
+        (provider) =>
+          provider.isActive &&
+          provider.quotaUsed < provider.monthlyQuota
+      )
+      .map((provider) => provider.code);
+
+    // 5. Check mandatory providers.
+    const missingMandatory = rules.mandatoryProviders.filter(
+      (code) => !eligibleCodes.includes(code)
+    );
+
+    if (missingMandatory.length > 0) {
+      const reason = `Mandatory provider unavailable: ${missingMandatory.join(", ")}`;
+
+      await tx.lead.update({
+        where: { id: leadId },
+        data: {
+          allocationStatus: "PENDING",
+          allocationReason: reason,
+        },
+      });
+
+      return {
+        success: false,
+        reason,
+        selectedProviders: [],
+      };
+    }
+
+    // 6. Select rotating providers from the full rotation pool.
+    const pool = rules.rotationProviders;
+    const selectedRotation: string[] = [];
+
+    let nextRotationIndex = rotationIndex % pool.length;
+
+    for (let i = 0; i < pool.length; i++) {
+      const index = (rotationIndex + i) % pool.length;
+      const code = pool[index];
+
+      if (eligibleCodes.includes(code)) {
+        selectedRotation.push(code);
+        nextRotationIndex = (index + 1) % pool.length;
+      }
+
+      if (selectedRotation.length === rules.rotationCount) {
+        break;
+      }
+    }
+
+    // 7. Check whether enough rotating providers are available.
+    if (selectedRotation.length < rules.rotationCount) {
+      const reason = "Not enough eligible rotation providers";
+
+      await tx.lead.update({
+        where: { id: leadId },
+        data: {
+          allocationStatus: "PENDING",
+          allocationReason: reason,
+        },
+      });
+
+      return {
+        success: false,
+        reason,
+        selectedProviders: [],
+      };
+    }
+
+    const selectedProviders = [
+      ...rules.mandatoryProviders,
+      ...selectedRotation,
+    ];
+
+    // 8. Increase quota for each selected provider.
+    for (const code of selectedProviders) {
+      const provider = providerMap.get(code);
+
+      if (!provider) {
+        throw new Error(`Provider ${code} not found`);
+      }
+
+      const updated = await tx.provider.updateMany({
+        where: {
+          id: provider.id,
+          isActive: true,
+          quotaUsed: provider.quotaUsed,
+          monthlyQuota: { gte: provider.quotaUsed + 1 },
+        },
+        data: {
+          quotaUsed: { increment: 1 },
+        },
+      });
+
+      if (updated.count !== 1) {
+        throw new Error(`Quota update failed for ${code}`);
+      }
+    }
+
+    // 9. Create assignments.
+    await tx.assignment.createMany({
+      data: selectedProviders.map((code) => ({
+        leadId,
+        providerId: providerMap.get(code)!.id,
+      })),
+    });
+
+    // 10. Save the next rotation position.
+    await tx.allocationState.update({
+      where: { serviceId },
+      data: { rotationIndex: nextRotationIndex },
+    });
+
+    // 11. Mark the lead as successfully allocated.
+    await tx.lead.update({
+      where: { id: leadId },
+      data: {
+        allocationStatus: "ASSIGNED",
+        allocationReason: null,
+      },
+    });
+
+    return {
+      success: true,
+      reason: null,
+      selectedProviders,
+      nextRotationIndex,
+    };
+  });
+}
