@@ -131,3 +131,65 @@ export async function updateRotationIndex(
     },
   });
 }
+
+
+
+export type ProviderSelection = {
+  selectedProviders: string[];
+  success: boolean;
+  reason: string | null;
+};
+
+export function selectProvidersForAllocation(
+  mandatoryProviders: string[],
+  rotationProviders: string[],
+  eligibleProviderCodes: string[],
+  rotationIndex: number,
+  rotationCount: number
+): ProviderSelection {
+  // Check mandatory providers first.
+  const missingMandatory = mandatoryProviders.filter(
+    (code) => !eligibleProviderCodes.includes(code)
+  );
+
+  if (missingMandatory.length > 0) {
+    return {
+      selectedProviders: [],
+      success: false,
+      reason: `Mandatory provider unavailable: ${missingMandatory.join(", ")}`,
+    };
+  }
+
+  // Keep only eligible providers in the rotation pool.
+  const eligibleRotationPool = rotationProviders.filter(
+    (code) => eligibleProviderCodes.includes(code)
+  );
+
+  // Check whether enough rotation providers are available.
+  if (eligibleRotationPool.length < rotationCount) {
+    return {
+      selectedProviders: [],
+      success: false,
+      reason: "Not enough eligible rotation providers",
+    };
+  }
+
+  // Keep rotation index within the eligible pool.
+  const adjustedIndex =
+    rotationIndex % eligibleRotationPool.length;
+
+  const rotationResult = selectRotatingProviders(
+    eligibleRotationPool,
+    adjustedIndex,
+    rotationCount
+  );
+
+  return {
+    selectedProviders: [
+      ...mandatoryProviders,
+      ...rotationResult.selectedProviders,
+    ],
+    success: true,
+    reason: null,
+  };
+}
