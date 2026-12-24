@@ -21,6 +21,7 @@ model Service {
 
   providers ProviderService[]
   leads Lead[]
+  allocationState AllocationState?
 }
 
 model Provider {
@@ -72,4 +73,12 @@ model Assignment {
   provider Provider @relation(fields: [providerId], references: [id])
 
   @@unique([leadId, providerId])
+}
+
+model AllocationState {
+  serviceId     Int      @id
+  rotationIndex Int      @default(0)
+  updatedAt     DateTime @updatedAt
+
+  service Service @relation(fields: [serviceId], references: [id])
 }
