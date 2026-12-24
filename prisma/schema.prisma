@@ -34,6 +34,7 @@ model Provider {
   services     ProviderService[]
   createdAt    DateTime         @default(now())
   assignments Assignment[]
+  subscriptions Subscription[]
 }
 
 model ProviderService {
@@ -83,4 +84,44 @@ model AllocationState {
   updatedAt     DateTime @updatedAt
 
   service Service @relation(fields: [serviceId], references: [id])
+}
+
+model Subscription {
+  id          Int      @id @default(autoincrement())
+  providerId  Int
+  status      String   @default("PENDING")
+  amountPaise Int
+  currency    String   @default("INR")
+  createdAt   DateTime @default(now())
+  startedAt   DateTime?
+  expiresAt   DateTime?
+
+  provider Provider  @relation(fields: [providerId], references: [id])
+  payments Payment[]
+}
+
+model Payment {
+  id             Int      @id @default(autoincrement())
+  subscriptionId Int
+  amountPaise    Int
+  currency       String   @default("INR")
+  status         String   @default("PENDING")
+  createdAt      DateTime @default(now())
+  processedAt    DateTime?
+
+  subscription Subscription  @relation(fields: [subscriptionId], references: [id])
+  events       PaymentEvent[]
+}
+
+model PaymentEvent {
+  id             Int      @id @default(autoincrement())
+  eventId        String   @unique
+  paymentId      Int
+  eventType      String
+  payload        Json
+  signatureValid Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  processedAt    DateTime?
+
+  payment Payment @relation(fields: [paymentId], references: [id])
 }
