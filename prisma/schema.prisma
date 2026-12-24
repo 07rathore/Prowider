@@ -60,6 +60,8 @@ model Lead {
 
   @@unique([mobile, serviceId])
   assignments Assignment[]
+  allocationStatus String  @default("PENDING")
+  allocationReason String?
 }
 
 model Assignment {
