@@ -56,3 +56,4 @@ await sendEvent("1. Valid payment event", signature);
 await sendEvent("2. Duplicate payment event", signature);
 
 await sendEvent("3. Invalid signature", "0".repeat(64));
+

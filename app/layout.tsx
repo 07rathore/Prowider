@@ -38,8 +38,7 @@ const THEME_INIT_SCRIPT = `
 (function() {
   try {
     var stored = localStorage.getItem('prowider-theme');
-    var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    var isDark = stored === 'dark' || (stored !== 'light' && prefersDark);
+    var isDark = stored === 'dark';
     var root = document.documentElement;
     if (isDark) {
       root.classList.add('dark');

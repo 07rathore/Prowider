@@ -27,17 +27,15 @@ function applyThemeToDocument(theme: Theme) {
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>("dark");
+  const [theme, setThemeState] = useState<Theme>("light");
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    let initial: Theme = "dark";
+    let initial: Theme = "light";
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored === "light" || stored === "dark") {
         initial = stored;
-      } else if (window.matchMedia("(prefers-color-scheme: light)").matches) {
-        initial = "light";
       }
     } catch {
       // Ignore storage errors in restricted environments
@@ -46,22 +44,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setThemeState(initial);
     applyThemeToDocument(initial);
     setMounted(true);
-
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    const handleSystemChange = (event: MediaQueryListEvent) => {
-      try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-        if (stored === "light" || stored === "dark") return;
-      } catch {
-        // Ignore
-      }
-      const next: Theme = event.matches ? "dark" : "light";
-      setThemeState(next);
-      applyThemeToDocument(next);
-    };
-
-    mediaQuery.addEventListener("change", handleSystemChange);
-    return () => mediaQuery.removeEventListener("change", handleSystemChange);
   }, []);
 
   const setTheme = (nextTheme: Theme) => {
